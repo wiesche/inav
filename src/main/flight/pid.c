@@ -316,6 +316,11 @@ PG_RESET_TEMPLATE(pidProfile_t, pidProfile,
         .fwItermLockTimeMaxMs = SETTING_FW_ITERM_LOCK_TIME_MAX_MS_DEFAULT,
         .fwItermLockRateLimit = SETTING_FW_ITERM_LOCK_RATE_THRESHOLD_DEFAULT,
         .fwItermLockEngageThreshold = SETTING_FW_ITERM_LOCK_ENGAGE_THRESHOLD_DEFAULT,
+
+        .channelAttenuation = SETTING_CHANNEL_ATTENUATION_DEFAULT,
+        .chanAttSource = SETTING_CHAN_ATT_SOURCE_DEFAULT,
+        .chanAttMin = SETTING_CHAN_ATT_MIN_DEFAULT,
+        .chanAttMax = SETTING_CHAN_ATT_MAX_DEFAULT,
 );
 
 bool pidInitFilters(void)
@@ -490,9 +495,39 @@ void schedulePidGainsUpdate(void)
     pidGainsUpdateRequired = true;
 }
 
+static float calculateChannelAttenuationFactor(void)
+{
+    float chanAttFactor = 1.0f;
+    
+    // Check if channel attenuation is enabled and valid
+    if (//pidProfile()->channelAttenuation && 
+        pidProfile()->chanAttSource >= 0 && 
+        pidProfile()->chanAttSource < MAX_SUPPORTED_RC_CHANNEL_COUNT) {
+        
+        // Get the RC channel value
+        const uint16_t channelValue = rxGetChannelValue(pidProfile()->chanAttSource);
+        
+        // Map channel value inversely from [1000-2000] to [chanAttMin-chanAttMax]
+        // Higher channel value (2000) -> minimum factor (chanAttMin)
+        // Lower channel value (1000) -> maximum factor (chanAttMax)
+        chanAttFactor = scaleRangef((float)channelValue, 1000.0f, 2000.0f, 
+                                    pidProfile()->chanAttMax, pidProfile()->chanAttMin);
+        
+        // Constrain to valid range
+        chanAttFactor = constrainf(chanAttFactor, 0.0f, 2.0f);
+
+        // Debug output
+        DEBUG_SET(DEBUG_ALWAYS, 5, channelValue);          // Output raw channel value
+        DEBUG_SET(DEBUG_ALWAYS, 6, chanAttFactor * 1000);  // Output calculated factor, scaled by 1000
+    }
+    
+    return chanAttFactor;
+}
+
 void updatePIDCoefficients(void)
 {
     STATIC_FASTRAM uint16_t prevThrottle = 0;
+    STATIC_FASTRAM uint16_t prevChannelAtt = 0;
 
     // Check if throttle changed. Different logic for fixed wing vs multirotor
     if (usedPidControllerType == PID_TYPE_PIFF && (currentControlRateProfile->throttle.fixedWingTauMs > 0)) {
@@ -516,6 +551,18 @@ void updatePIDCoefficients(void)
     }
 #endif
 
+    // Check if channel attenuation source changed
+    if (//pidProfile()->channelAttenuation && 
+        pidProfile()->chanAttSource >= 0 && 
+        pidProfile()->chanAttSource < MAX_SUPPORTED_RC_CHANNEL_COUNT) {
+        
+        const uint16_t currentChannelAtt = rxGetChannelValue(pidProfile()->chanAttSource);
+        if (currentChannelAtt != prevChannelAtt) {
+            prevChannelAtt = currentChannelAtt;
+            pidGainsUpdateRequired = true;
+        }
+    }
+
     /*
      * Compute stick position in range of [-1.0f : 1.0f] without deadband and expo
      */
@@ -529,24 +576,28 @@ void updatePIDCoefficients(void)
     }
 
     const float tpaFactor = usedPidControllerType == PID_TYPE_PIFF ? calculateFixedWingTPAFactor(prevThrottle) : calculateMultirotorTPAFactor();
+    const float chanAttFactor = calculateChannelAttenuationFactor();
 
     // PID coefficients can be update only with THROTTLE and TPA or inflight PID adjustments
     //TODO: Next step would be to update those only at THROTTLE or inflight adjustments change
     for (int axis = 0; axis < 3; axis++) {
+        // Apply channel attenuation to P and D for roll and pitch only
+        const float axisChanAtt = (axis == FD_ROLL || axis == FD_PITCH) ? chanAttFactor : 1.0f;
+        
         if (usedPidControllerType == PID_TYPE_PIFF) {
-            // Airplanes - scale all PIDs according to TPA
-            pidState[axis].kP  = pidBank()->pid[axis].P / FP_PID_RATE_P_MULTIPLIER  * tpaFactor;
+            // Airplanes - scale all PIDs according to TPA, then P and D by channel attenuation
+            pidState[axis].kP  = pidBank()->pid[axis].P / FP_PID_RATE_P_MULTIPLIER  * tpaFactor * axisChanAtt;
             pidState[axis].kI  = pidBank()->pid[axis].I / FP_PID_RATE_I_MULTIPLIER  * tpaFactor;
-            pidState[axis].kD  = pidBank()->pid[axis].D / FP_PID_RATE_D_MULTIPLIER * tpaFactor;
+            pidState[axis].kD  = pidBank()->pid[axis].D / FP_PID_RATE_D_MULTIPLIER * tpaFactor * axisChanAtt;
             pidState[axis].kFF = pidBank()->pid[axis].FF / FP_PID_RATE_FF_MULTIPLIER * tpaFactor;
             pidState[axis].kCD = 0.0f;
             pidState[axis].kT  = 0.0f;
         }
         else {
             const float axisTPA = (axis == FD_YAW && (!currentControlRateProfile->throttle.dynPID_on_YAW)) ? 1.0f : tpaFactor;
-            pidState[axis].kP  = pidBank()->pid[axis].P / FP_PID_RATE_P_MULTIPLIER * axisTPA;
+            pidState[axis].kP  = pidBank()->pid[axis].P / FP_PID_RATE_P_MULTIPLIER * axisTPA * axisChanAtt;
             pidState[axis].kI  = pidBank()->pid[axis].I / FP_PID_RATE_I_MULTIPLIER;
-            pidState[axis].kD  = pidBank()->pid[axis].D / FP_PID_RATE_D_MULTIPLIER * axisTPA;
+            pidState[axis].kD  = pidBank()->pid[axis].D / FP_PID_RATE_D_MULTIPLIER * axisTPA * axisChanAtt;
             pidState[axis].kCD = (pidBank()->pid[axis].FF / FP_PID_RATE_D_FF_MULTIPLIER * axisTPA) / (getLooptime() * 0.000001f);
             pidState[axis].kFF = 0.0f;
 
@@ -558,7 +609,7 @@ void updatePIDCoefficients(void)
             }
         }
     }
-
+    DEBUG_SET(DEBUG_ALWAYS, 4, pidState[1].kP); 
     pidGainsUpdateRequired = false;
 }
 

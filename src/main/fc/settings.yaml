@@ -2329,6 +2329,29 @@ groups:
         min: 5
         max: 25
         field: fwItermLockEngageThreshold
+      - name: channel_attenuation
+        description: "Enable/disable channel-based PID attenuation. When enabled, P and D gains on ROLL and PITCH axes are scaled by a factor controlled by an RC channel. This allows manual or automated PID tuning during flight. Use `chan_att_source` to select the channel, `chan_att_min` and `chan_att_max` to set the attenuation range."
+        type: bool
+        field: channelAttenuation
+        default_value: OFF
+      - name: chan_att_source
+        description: "RC channel index for channel attenuation source. Set to -1 to disable. Valid range is 0 to MAX_SUPPORTED_RC_CHANNEL_COUNT-1. Channel value maps inversely: 2000us = chan_att_min, 1000us = chan_att_max"
+        default_value: -1
+        field: chanAttSource
+        min: -1
+        max: 17
+      - name: chan_att_min
+        description: "Minimum attenuation factor when channel is at maximum (2000us). Values less than 1.0 reduce P and D gains, values greater than 1.0 increase them. Range: 0.0 to 2.0"
+        default_value: 0.5
+        field: chanAttMin
+        min: 0
+        max: 2
+      - name: chan_att_max
+        description: "Maximum attenuation factor when channel is at minimum (1000us). Values less than 1.0 reduce P and D gains, values greater than 1.0 increase them. Range: 0.0 to 2.0"
+        default_value: 1.5
+        field: chanAttMax
+        min: 0
+        max: 2
 
   - name: PG_PID_AUTOTUNE_CONFIG
     type: pidAutotuneConfig_t

@@ -161,6 +161,12 @@ typedef struct pidProfile_s {
     uint8_t fwItermLockRateLimit;
     uint8_t fwItermLockEngageThreshold;
 
+    // Channel attenuation
+    bool channelAttenuation;            // Enable/disable channel attenuation
+    int8_t chanAttSource;               // RC channel index for attenuation source (-1 = disabled)
+    float chanAttMin;                   // Minimum attenuation factor (0.0-2.0)
+    float chanAttMax;                   // Maximum attenuation factor (0.0-2.0)
+
 } pidProfile_t;
 
 typedef struct pidAutotuneConfig_s {
